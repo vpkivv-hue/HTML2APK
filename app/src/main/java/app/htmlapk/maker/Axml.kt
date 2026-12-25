@@ -7,17 +7,53 @@ import java.nio.ByteOrder
 /** Minimal binary-AndroidManifest patcher: rewrites the string pool only. */
 object Axml {
 
-    fun patch(src: ByteArray, oldPkg: String, newPkg: String, oldLabel: String, newLabel: String): ByteArray =
-        rewrite(src) { s ->
+    class ManifestEdit(
+        val oldPkg: String, val newPkg: String,
+        val oldLabel: String, val newLabel: String,
+        val oldVersionName: String, val newVersionName: String,
+        val newVersionCode: Int,
+        val disabledPerms: Set<String>
+    )
+
+    fun patch(src: ByteArray, e: ManifestEdit): ByteArray =
+        rewrite(src, e.newVersionCode) { s ->
             when {
-                s == oldPkg -> newPkg
-                s.startsWith("$oldPkg.") -> newPkg + s.substring(oldPkg.length)
-                s == oldLabel -> newLabel
+                s == e.oldPkg -> e.newPkg
+                s.startsWith("${e.oldPkg}.") -> e.newPkg + s.substring(e.oldPkg.length)
+                s == e.oldLabel -> e.newLabel
+                s == e.oldVersionName -> e.newVersionName
+                s in e.disabledPerms -> "com.chayan.disabled." + s.substringAfterLast('.')
                 else -> s
             }
         }
 
-    private fun rewrite(src: ByteArray, map: (String) -> String): ByteArray {
+    /** Sets android:versionCode (an integer attribute on <manifest>) in the XML tree chunks. */
+    private fun patchVersionCode(rest: ByteArray, strings: List<String>, code: Int) {
+        val rb = ByteBuffer.wrap(rest).order(ByteOrder.LITTLE_ENDIAN)
+        var p = 0
+        while (p + 8 <= rest.size) {
+            val type = rb.getShort(p).toInt() and 0xffff
+            val size = rb.getInt(p + 4)
+            if (size <= 0) break
+            if (type == 0x0102) {                       // START_ELEMENT
+                val nameIdx = rb.getInt(p + 20)
+                if (nameIdx in strings.indices && strings[nameIdx] == "manifest") {
+                    val attrStart = rb.getShort(p + 24).toInt() and 0xffff
+                    val attrSize = rb.getShort(p + 26).toInt() and 0xffff
+                    val count = rb.getShort(p + 28).toInt() and 0xffff
+                    for (i in 0 until count) {
+                        val a = p + 16 + attrStart + i * attrSize
+                        val n = rb.getInt(a + 4)
+                        if (n in strings.indices && strings[n] == "versionCode") rb.putInt(a + 16, code)
+                    }
+                    return
+                }
+            }
+            p += size
+        }
+    }
+
+    private fun rewrite(src: ByteArray, versionCode: Int, map: (String) -> String): ByteArray {
         val bb = ByteBuffer.wrap(src).order(ByteOrder.LITTLE_ENDIAN)
         require(bb.getShort(0).toInt() == 0x0003) { "AndroidManifest AXML नहीं है" }
         val pool = 8
@@ -83,6 +119,7 @@ object Axml {
         for (o in offs) head.putInt(o)
 
         val rest = src.copyOfRange(pool + poolSize, src.size)
+        patchVersionCode(rest, strings, versionCode)
         val out = ByteBuffer.allocate(8 + head.capacity() + bodyBytes.size + rest.size).order(ByteOrder.LITTLE_ENDIAN)
         out.putShort(3); out.putShort(8)
         out.putInt(out.capacity())
