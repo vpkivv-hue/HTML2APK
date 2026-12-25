@@ -9,7 +9,9 @@ import android.content.pm.PackageManager
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.WindowManager
+import android.widget.ImageView
 import android.webkit.PermissionRequest
 import android.widget.CheckBox
 import android.widget.RadioButton
@@ -105,6 +107,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var buildBtn: Button
     private lateinit var resultBox: LinearLayout
     private lateinit var logBtn: Button
+    private lateinit var iconPreview: ImageView
+    private lateinit var iconInfo: TextView
+    private lateinit var backendAnchor: View
+    private lateinit var mainScroll: ScrollView
     private lateinit var cancelBtn: Button
     private lateinit var repoEt: EditText
     private lateinit var tokenEt: EditText
@@ -431,6 +437,10 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(24), dp(16), dp(32))
         }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFFEAF0FB.toInt())
+        }
         fun label(t: String) = TextView(this).apply { text = t; textSize = 14f; setTypeface(typeface, Typeface.BOLD); setPadding(0, dp(16), 0, dp(4)) }
         fun button(t: String, onClick: () -> Unit) = Button(this).apply {
             text = t; isAllCaps = false; setOnClickListener { onClick() }
@@ -468,6 +478,19 @@ class MainActivity : ComponentActivity() {
 
         root.addView(label("5) आइकन (वैकल्पिक)"))
         root.addView(button("आइकन चित्र चुनें") { pickIcon.launch(arrayOf("image/*")) })
+        iconPreview = ImageView(this).apply { visibility = View.GONE; scaleType = ImageView.ScaleType.CENTER_CROP }
+        iconInfo = TextView(this).apply {
+            text = "कोई आइकन नहीं चुना (डिफ़ॉल्ट आइकन लगेगा)"; textSize = 13f; setPadding(dp(10), 0, 0, 0)
+        }
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(iconPreview, LinearLayout.LayoutParams(dp(56), dp(56)))
+            addView(iconInfo)
+        })
+        root.addView(button("आइकन हटाएँ") {
+            icon = null; iconPreview.visibility = View.GONE
+            iconInfo.text = "कोई आइकन नहीं चुना (डिफ़ॉल्ट आइकन लगेगा)"
+        })
 
         root.addView(label("6) स्क्रीन दिशा"))
         val rg = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
@@ -490,14 +513,16 @@ class MainActivity : ComponentActivity() {
         root.addView(buildBtn)
 
         progress = ProgressBar(this).apply { isIndeterminate = true; visibility = View.GONE }
-        root.addView(progress)
+        top.addView(progress)
 
-        statusTv = TextView(this).apply { textSize = 14f; setPadding(0, dp(10), 0, dp(10)) }
-        root.addView(statusTv)
+        statusTv = TextView(this).apply {
+            textSize = 14f; setPadding(dp(12), dp(8), dp(12), dp(8)); setTextIsSelectable(true); visibility = View.GONE
+        }
+        top.addView(statusTv)
         logBtn = button("त्रुटि लॉग देखें") { showLog() }.apply { visibility = View.GONE }
-        root.addView(logBtn)
+        top.addView(logBtn)
         cancelBtn = button("बिल्ड रद्द करें") { cancelJob() }.apply { visibility = View.GONE }
-        root.addView(cancelBtn)
+        top.addView(cancelBtn)
 
         fun row(vararg bs: Button) = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -509,9 +534,10 @@ class MainActivity : ComponentActivity() {
             addView(row(button("APK सेव करो") { saveApk() }, button("APK शेयर करो") { shareApk() }))
             addView(row(button("ZIP सेव करो") { saveZip() }, button("ZIP शेयर करो") { shareZip() }))
         }
-        root.addView(resultBox)
+        top.addView(resultBox)
 
-        root.addView(label("बिल्ड बैकएंड (Kotlin / C++ ZIP प्रोजेक्ट के लिए)"))
+        backendAnchor = label("बिल्ड बैकएंड (Kotlin / C++ ZIP प्रोजेक्ट के लिए)")
+        root.addView(backendAnchor)
         root.addView(TextView(this).apply {
             text = "GitHub में एक निजी रिपॉज़िटरी और एक टोकन बनाकर यहाँ एक बार भरिए। उसके बाद GitHub खोलने या लॉगिन की ज़रूरत नहीं।"
             textSize = 12f
@@ -530,7 +556,12 @@ class MainActivity : ComponentActivity() {
         root.addView(button("की का बैकअप Downloads में सेव करें") { exportKeys() })
         root.addView(button("की रीस्टोर करें (ZIP चुनें)") { pickKeys.launch(arrayOf("*/*")) })
 
-        setContentView(ScrollView(this).apply { addView(root) })
+        mainScroll = ScrollView(this).apply { addView(root) }
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(mainScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        })
     }
 
     private fun pasteClip() {
@@ -544,7 +575,10 @@ class MainActivity : ComponentActivity() {
         status("कोड तैयार है। बाकी जानकारी भरकर 'APK बनाओ' दबाइए।")
     }
 
-    private fun status(t: String) { statusTv.text = t }
+    private fun status(t: String) {
+        statusTv.text = t
+        statusTv.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
+    }
 
     private fun setBusy(b: Boolean) {
         buildBtn.isEnabled = !b
@@ -654,7 +688,16 @@ class MainActivity : ComponentActivity() {
         try {
             val bmp = contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) }
             icon = bmp
-            status(if (bmp != null) "आइकन चुना गया" else "आइकन पढ़ा नहीं जा सका")
+            if (bmp != null) {
+                iconPreview.setImageBitmap(bmp); iconPreview.visibility = View.VISIBLE
+                iconInfo.text = "आइकन चुना गया ✓ (${bmp.width}×${bmp.height})" +
+                    if (gradleZip != null) "\nGitHub बिल्ड के साथ अपलोड होगा" else ""
+                toast("आइकन चुना गया ✓")
+            } else {
+                iconPreview.visibility = View.GONE
+                iconInfo.text = "आइकन पढ़ा नहीं जा सका, दूसरा चित्र चुनिए"
+                toast("आइकन पढ़ा नहीं जा सका")
+            }
         } catch (e: Exception) { status("आइकन त्रुटि: ${e.message}") }
     }
 
@@ -725,7 +768,11 @@ class MainActivity : ComponentActivity() {
     private fun doRemoteBuild(zip: ByteArray, name: String, pkg: String, vName: String, vCode: Int) {
         val repoFull = ghPrefs().getString("repo", "") ?: ""
         val token = ghPrefs().getString("token", "") ?: ""
-        if (repoFull.split("/").size != 2 || token.isBlank()) return status("पहले नीचे 'बिल्ड बैकएंड' में रिपॉज़िटरी और टोकन भरकर सेव कीजिए")
+        if (repoFull.split("/").size != 2 || token.isBlank()) {
+            status("पहले नीचे 'बिल्ड बैकएंड' में रिपॉज़िटरी (यूज़रनेम/नाम) और टोकन भरकर 'सेव करें और बैकएंड सेटअप करें' दबाइए।")
+            scrollToBackend()
+            return
+        }
         if (monitoring.get() || jobPrefs().getString("job", null) != null)
             return status("पिछली ZIP बिल्ड अभी बाकी है। उसे पूरी होने दीजिए या 'बिल्ड रद्द करें' दबाइए।")
         val job = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(Date()) + (100..999).random()
@@ -791,8 +838,8 @@ class MainActivity : ComponentActivity() {
                 val branch = gh.defaultBranch()
 
                 if (sp.getString("stage", "uploading") == "uploading") {
-                    say("प्रोजेक्ट अपलोड हो रहा है…")
                     val dir = pendingDir()
+                    say(if (File(dir, "icon.png").exists()) "प्रोजेक्ट और आइकन अपलोड हो रहे हैं…" else "प्रोजेक्ट अपलोड हो रहा है…")
                     gh.putFile("jobs/$job/project.zip", File(dir, "project.zip").readBytes(), "job $job", branch)
                     val ic = File(dir, "icon.png")
                     if (ic.exists()) gh.putFile("jobs/$job/icon.png", ic.readBytes(), "job $job icon", branch)
@@ -904,12 +951,27 @@ class MainActivity : ComponentActivity() {
         status("बिल्ड रद्द की गई")
     }
 
+    private fun normRepo(s: String): String =
+        s.trim().removePrefix("https://").removePrefix("http://").removePrefix("www.")
+            .removePrefix("github.com/").trim('/').removeSuffix(".git")
+
+    private fun scrollToBackend() { mainScroll.post { mainScroll.smoothScrollTo(0, backendAnchor.top) } }
+
     private fun saveBackend() {
-        val repo = repoEt.text.toString().trim().removePrefix("https://github.com/").trim('/')
+        val repo = normRepo(repoEt.text.toString())
         val token = tokenEt.text.toString().trim()
-        if (repo.count { it == '/' } != 1 || token.isEmpty()) return status("रिपॉज़िटरी 'यूज़रनेम/नाम' रूप में और टोकन भरिए")
+        if (repo.isEmpty() || token.isEmpty()) {
+            val m = "रिपॉज़िटरी और टोकन, दोनों भरिए"
+            status(m); toast(m); return
+        }
+        if (repo.count { it == '/' } != 1 || repo.startsWith("/") || repo.endsWith("/")) {
+            val m = "रिपॉज़िटरी 'यूज़रनेम/नाम' रूप में लिखिए, जैसे vipin/apk-builder (सिर्फ़ नाम नहीं)"
+            status(m); toast(m); return
+        }
+        repoEt.setText(repo)
         getSharedPreferences("gh", MODE_PRIVATE).edit().putString("repo", repo).putString("token", token).apply()
-        status("GitHub से जोड़ रहा हूँ…")
+        status("सेव हो गया। GitHub से जोड़ रहा हूँ…")
+        toast("सेव हो गया, GitHub जाँच रहा हूँ…")
         io.execute {
             try {
                 val (o, r) = repo.split("/")
@@ -917,8 +979,11 @@ class MainActivity : ComponentActivity() {
                 val branch = gh.defaultBranch()
                 gh.putFile(".github/workflows/remote-build.yml", assets.open("backend/remote-build.yml").use { it.readBytes() }, "setup workflow", branch)
                 gh.putFile(".github/builder/prepare.py", assets.open("backend/prepare.py").use { it.readBytes() }, "setup builder", branch)
-                ui.post { status("बैकएंड तैयार ✓  अब Gradle ZIP प्रोजेक्ट बनाए जा सकते हैं।") }
-            } catch (e: Throwable) { ui.post { status("बैकएंड त्रुटि: ${e.message}") } }
+                ui.post { status("बैकएंड तैयार ✓  अब Gradle ZIP प्रोजेक्ट बनाए जा सकते हैं।"); toast("बैकएंड तैयार ✓") }
+            } catch (e: Throwable) {
+                val m = "बैकएंड त्रुटि: ${e.message ?: e.javaClass.simpleName}"
+                ui.post { status(m); toast(m) }
+            }
         }
     }
 
